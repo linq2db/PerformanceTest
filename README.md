@@ -47,7 +47,8 @@ dotnet build ConsoleRunner/ConsoleRunner.csproj -c Release -p:LinqToDBVersion=6.
 
 `LinqToDBSourceDir` defaults to `../linq2db`. The nightly feed is the linq2db Azure Artifacts feed; its
 `linq2db.Remote.Wcf` packages are not published for every nightly, so a nightly is built for `net10.0` only
-(`-p:TargetFrameworks=net10.0`).
+(`-p:TargetFrameworks=net10.0`). Do not pass `-p:TargetFrameworks` with a `source` build: it reaches the linq2db source projects too
+(their code generators target netstandard2.0) and the build fails with NETSDK1005.
 
 Every version builds into its own `obj/<version>/` and `bin/<version>/` (set before restore), so runners of
 different versions can sit side by side and never share restore results:
