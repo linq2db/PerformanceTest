@@ -1,1 +1,1 @@
-GUI\bin\Release\net10.0-windows\GUI.exe 
+GUI\bin\6.6.0\Release\net10.0-windows\GUI.exe 

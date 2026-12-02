@@ -1,8 +1,8 @@
 # linq2db PerformanceTest
 
 Compares linq2db with plain ADO.NET and other data access libraries on SQL Server, and tracks
-linq2db's own performance over time. linq2db is built from source: the solution expects a linq2db
-checkout next to this repository (`../linq2db`).
+linq2db's own performance over time. linq2db comes from NuGet (6.6.0 by default); any other
+release, a nightly package or a linq2db source checkout can be chosen at build time (see "linq2db version").
 
 Libraries: ADO.NET (baseline, in two variants: "AdoNet" and "AdoNet Param"), linq2db (Sql, Linq, Linq Inline, Compiled, Compiled Inline), EF Core
 (Sql, Linq, Compiled), Dapper, PetaPoco; on .NET Framework 4.8 also EF6, LINQ to SQL and BLToolkit.
@@ -12,7 +12,7 @@ Target frameworks: `net10.0` and `net481`.
 
 ```
 dotnet build ConsoleRunner/ConsoleRunner.csproj -c Release
-dotnet ConsoleRunner/bin/Release/net10.0/ConsoleRunner.dll [--connection "<connection string>"] [--group "<group name>"] [perform]
+dotnet ConsoleRunner/bin/6.6.0/Release/net10.0/ConsoleRunner.dll [--connection "<connection string>"] [--group "<group name>"] [perform]
 ```
 
 `--group` runs one test group only, for example `--group "Single Column"`; an unknown name lists the
@@ -32,6 +32,32 @@ The test marks a database it creates (table `PerformanceTestOwner`) and drops an
 marked database whose data is out of date. An existing unmarked database is used as is when it holds
 the current test data (as databases from earlier versions of this test do); otherwise the run stops
 without changing it.
+
+## linq2db version
+
+The linq2db under test is the MSBuild property `LinqToDBVersion` (default `6.6.0`; before this the solution
+needed a linq2db checkout in `../linq2db` and always measured its source, which no longer happens by default):
+
+```
+dotnet build ConsoleRunner/ConsoleRunner.csproj -c Release -p:LinqToDBVersion=6.5.1          # a NuGet release
+dotnet build ConsoleRunner/ConsoleRunner.csproj -c Release -p:LinqToDBVersion=source -p:LinqToDBSourceDir=<path to a linq2db checkout>
+dotnet build ConsoleRunner/ConsoleRunner.csproj -c Release -p:LinqToDBVersion=6.7.0-dev.26497 \
+    -p:TargetFrameworks=net10.0 -p:RestoreAdditionalProjectSources=<nightly feed URL>             # a nightly package
+```
+
+`LinqToDBSourceDir` defaults to `../linq2db`. The nightly feed is the linq2db Azure Artifacts feed; its
+`linq2db.Remote.Wcf` packages are not published for every nightly, so a nightly is built for `net10.0` only
+(`-p:TargetFrameworks=net10.0`).
+
+Every version builds into its own `obj/<version>/` and `bin/<version>/` (set before restore), so runners of
+different versions can sit side by side and never share restore results:
+`ConsoleRunner/bin/<version>/Release/net10.0/ConsoleRunner.dll`.
+
+The version is checked twice. The build fails when the `linq2db` in `project.assets.json` is not the requested
+one (or is a package in a `source` build). The runner then checks, before any database work, that the loaded
+`linq2db` assembly and, on .NET, its own `ConsoleRunner.deps.json` match the version it was built for, prints
+`linq2db version check: ...` and otherwise exits with code 3. `TestRunInfo` records the assembly's
+informational version as "linq2db" and "package" or "source" as "linq2db origin".
 
 ## Results
 

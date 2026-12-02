@@ -33,11 +33,14 @@ namespace Tests
 		const string DefaultConnectionString = "Server=.;Database=PerformanceTest;Trusted_Connection=True;TrustServerCertificate=True;";
 
 		/// <summary>
-		/// Runs the test plan. Returns the process exit code: 0 on success, 2 on bad arguments.
+		/// Runs the test plan. Returns the process exit code: 0 on success, 2 on bad arguments, 3 when the loaded linq2db is not the version the runner was built for.
 		/// </summary>
 		public static int Run(string platform, bool asyncProcessing, string[] args)
 		{
 			Console.WriteLine($"Testing {platform}...");
+
+			if (!Linq2dbVersionCheck.Run())
+				return 3;
 
 			if (!ReadOptions(args, out var baseConnectionString, out var perform))
 				return 2;
@@ -542,6 +545,7 @@ return;
 		static void RecordEnvironment()
 		{
 			RunEnvironment.AddVersion("linq2db",                  typeof(DataConnection));
+			RunEnvironment.Items["linq2db origin"]            = Linq2dbVersionCheck.Expected == "source" ? "source" : "NuGet package";
 			RunEnvironment.AddVersion("Microsoft.Data.SqlClient", typeof(SqlConnection));
 			RunEnvironment.AddVersion("EF Core",                  typeof(Microsoft.EntityFrameworkCore.DbContext));
 			RunEnvironment.AddVersion("Dapper",                   typeof(global::Dapper.SqlMapper));

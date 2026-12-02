@@ -1,4 +1,20 @@
 ﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+	<!-- linq2db version under test: a NuGet version (release or nightly, e.g. 6.6.0 or 6.7.0-preview.1.20261201+...)
+	     or "source" for a linq2db checkout (LinqToDBSourceDir). Pass it as -p:LinqToDBVersion=<value>.
+	     Every version builds into its own obj/<version>/ and bin/<version>/, set here before restore, so
+	     runners of different versions never share restore results or binaries. -->
+	<PropertyGroup>
+		<LinqToDBVersion Condition="'$(LinqToDBVersion)' == ''">6.6.0</LinqToDBVersion>
+		<!-- Not LinqToDBSourceDir itself: a value passed with -p: is a global property and cannot be reassigned here. -->
+		<Linq2dbSourceRoot>$(LinqToDBSourceDir)</Linq2dbSourceRoot>
+		<Linq2dbSourceRoot Condition="'$(Linq2dbSourceRoot)' == ''">$(MSBuildThisFileDirectory)..\linq2db</Linq2dbSourceRoot>
+		<Linq2dbSourceRoot>$([MSBuild]::EnsureTrailingSlash('$(Linq2dbSourceRoot)'))</Linq2dbSourceRoot>
+		<BaseIntermediateOutputPath>$(MSBuildProjectDirectory)/obj/$(LinqToDBVersion)/</BaseIntermediateOutputPath>
+		<BaseOutputPath>$(MSBuildProjectDirectory)/bin/$(LinqToDBVersion)/</BaseOutputPath>
+		<!-- The SDK excludes only the current version's folders from the source globs: keep the other versions' out too. -->
+		<DefaultItemExcludes>$(DefaultItemExcludes);obj/**;bin/**</DefaultItemExcludes>
+	</PropertyGroup>
+
 	<PropertyGroup>
 		<LangVersion>latest</LangVersion>
 		<Nullable>enable</Nullable>

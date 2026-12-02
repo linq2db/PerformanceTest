@@ -11,8 +11,24 @@
 		<PackageReference Include="PetaPoco.Compiled" />
 		<PackageReference Include="Microsoft.Data.SqlClient" />
 
-		<ProjectReference Include="..\..\linq2db\Source\LinqToDB\LinqToDB.csproj" />
-		<ProjectReference Include="..\..\linq2db\Source\LinqToDB.Remote.Wcf\LinqToDB.Remote.Wcf.csproj" Condition="'$(TargetFramework)' == 'net481'" />
+	</ItemGroup>
+
+	<!-- linq2db: a NuGet package ($(LinqToDBVersion)) or a source checkout ($(LinqToDBVersion) = source). -->
+	<ItemGroup Condition="'$(LinqToDBVersion)' == 'source'">
+		<ProjectReference Include="$(Linq2dbSourceRoot)Source\LinqToDB\LinqToDB.csproj" />
+		<ProjectReference Include="$(Linq2dbSourceRoot)Source\LinqToDB.Remote.Wcf\LinqToDB.Remote.Wcf.csproj" Condition="'$(TargetFramework)' == 'net481'" />
+	</ItemGroup>
+	<ItemGroup Condition="'$(LinqToDBVersion)' != 'source'">
+		<PackageReference Include="linq2db" VersionOverride="$(LinqToDBVersion)" />
+		<PackageReference Include="linq2db.Remote.Wcf" VersionOverride="$(LinqToDBVersion)" Condition="'$(TargetFramework)' == 'net481'" />
+	</ItemGroup>
+
+	<!-- The runner checks at start that the linq2db assembly it loaded is the version this build asked for. -->
+	<ItemGroup>
+		<AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+			<_Parameter1>ExpectedLinqToDBVersion</_Parameter1>
+			<_Parameter2>$(LinqToDBVersion)</_Parameter2>
+		</AssemblyAttribute>
 	</ItemGroup>
 
 	<ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">

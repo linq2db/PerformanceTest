@@ -1,0 +1,22 @@
+﻿<Project>
+	<Target Name="CheckLinq2dbSource" BeforeTargets="CollectPackageReferences;ResolveProjectReferences" Condition="'$(LinqToDBVersion)' == 'source'">
+		<Error Condition="!Exists('$(Linq2dbSourceRoot)Source/LinqToDB/LinqToDB.csproj')"
+		       Text="LinqToDBVersion=source needs a linq2db checkout: $(Linq2dbSourceRoot)Source/LinqToDB/LinqToDB.csproj does not exist. Set -p:LinqToDBSourceDir=&lt;checkout&gt;." />
+	</Target>
+
+	<!-- Fails the build when the restored linq2db package (the list comes from project.assets.json) differs from
+	     $(LinqToDBVersion), so a stale or shared restore result can never produce a runner of another version.
+	     The WPF GUI is not a runner and gets its own linq2db through the T4 models package: it is skipped. -->
+	<Target Name="CheckLinq2dbRestore" AfterTargets="ResolvePackageAssets" Condition="'$(LinqToDBVersion)' != '' And '$(UseWPF)' != 'true'">
+		<ItemGroup>
+			<_Linq2dbPackage Include="@(ResolvedCompileFileDefinitions)" Condition="'%(ResolvedCompileFileDefinitions.NuGetPackageId)' == 'linq2db'" />
+		</ItemGroup>
+		<PropertyGroup>
+			<_Linq2dbRestored>@(_Linq2dbPackage->'%(NuGetPackageVersion)')</_Linq2dbRestored>
+		</PropertyGroup>
+		<Error Condition="'$(LinqToDBVersion)' == 'source' And '$(_Linq2dbRestored)' != ''"
+		       Text="LinqToDBVersion=source, but project.assets.json of $(MSBuildProjectName) restores the linq2db package $(_Linq2dbRestored)." />
+		<Error Condition="'$(LinqToDBVersion)' != 'source' And '$(_Linq2dbRestored)' != '' And !$([System.String]::Equals('$(_Linq2dbRestored)', '$(LinqToDBVersion)', System.StringComparison.OrdinalIgnoreCase))"
+		       Text="LinqToDBVersion=$(LinqToDBVersion), but project.assets.json of $(MSBuildProjectName) restores linq2db $(_Linq2dbRestored)." />
+	</Target>
+</Project>
