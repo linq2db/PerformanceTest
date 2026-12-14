@@ -36,10 +36,20 @@ namespace ChartTool
 			{
 				var a = args[i];
 
-				if (a == "--platform" && i + 1 < args.Length)
-					platform = args[++i];
-				else if (a == "--providers" && i + 1 < args.Length)
-					prefix = args[++i];
+				if (a is "--platform" or "--providers")
+				{
+					if (!Arguments.TryTakeValue(args, ref i, out var value))
+					{
+						Console.Error.WriteLine($"Option {a} needs a value.");
+						Console.Error.WriteLine(Usage);
+						return 2;
+					}
+
+					if (a == "--platform")
+						platform = value;
+					else
+						prefix = value;
+				}
 				else if (!a.StartsWith("--", StringComparison.Ordinal))
 					files.Add(a);
 				else
@@ -73,13 +83,12 @@ namespace ChartTool
 			}
 
 			// Oldest version first; files with the same version keep the argument order, then their date.
-			sets = sets.Select((s, i) => (s, i)).OrderBy(x => VersionKey(x.s.Version)).ThenBy(x => x.s.Date).ThenBy(x => x.i).Select(x => x.s).ToList();
+			sets = sets.Select((s, i) => (s, i)).OrderBy(x => x.s.Version, VersionComparer.Instance).ThenBy(x => x.s.Date).ThenBy(x => x.i).Select(x => x.s).ToList();
 
-			var labels = sets.Select(s => s.Version).ToList();
-
-			for (var i = 0; i < sets.Count; i++)
-				if (labels.Count(l => l == sets[i].Version) > 1)
-					labels[i] = sets[i].Version + " " + sets[i].Date.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+			var versionCounts = sets.GroupBy(s => s.Version).ToDictionary(g => g.Key, g => g.Count());
+			var labels        = sets
+				.Select(s => versionCounts[s.Version] > 1 ? s.Version + " " + s.Date.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) : s.Version)
+				.ToList();
 
 			Directory.CreateDirectory(outDir);
 
@@ -103,21 +112,6 @@ namespace ChartTool
 				Console.Error.WriteLine($"No tests of providers starting with '{prefix}' that also have an AdoNet baseline.");
 
 			return count > 0 ? 0 : 1;
-		}
-
-		static (int, int, int, int, string) VersionKey(string version)
-		{
-			var dash  = version.IndexOf('-', StringComparison.Ordinal);
-			var core  = dash >= 0 ? version[..dash] : version;
-			var parts = core.Split('.').Select(p => int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0).ToArray();
-
-			int Part(int i)
-			{
-				return i < parts.Length ? parts[i] : 0;
-			}
-
-			// A prerelease sorts before its release.
-			return (Part(0), Part(1), Part(2), Part(3), dash >= 0 ? "" : "~");
 		}
 
 		// Ratio of a provider to the AdoNet baseline per process run: (median, min, max).
@@ -201,13 +195,13 @@ namespace ChartTool
 
 			foreach (var p in providers)
 			{
-				var arr = sets.Select(s => Ratio(s, group, method, p)).ToArray();
+				var providerPoints = sets.Select(s => Ratio(s, group, method, p)).ToArray();
 
-				points[p] = arr;
+				points[p] = providerPoints;
 
-				foreach (var pt in arr)
-					if (pt is { } v)
-						max = Math.Max(max, v.Max);
+				foreach (var point in providerPoints)
+					if (point is { } value)
+						max = Math.Max(max, value.Max);
 			}
 
 			var top  = NiceMax(max);
@@ -243,21 +237,21 @@ namespace ChartTool
 			foreach (var p in providers)
 			{
 				var color = Program.ColorOf(p);
-				var segs  = new StringBuilder();
+				var pathData  = new StringBuilder();
 
 				for (var i = 0; i < sets.Count; i++)
 				{
 					if (points[p][i] is not { } v)
 						continue;
 
-					segs.Append(CultureInfo.InvariantCulture, $"{(segs.Length == 0 ? "M" : "L")}{Program.F2(X(i))},{Program.F2(Y(v.Median))} ");
+					pathData.Append(CultureInfo.InvariantCulture, $"{(pathData.Length == 0 ? "M" : "L")}{Program.F2(X(i))},{Program.F2(Y(v.Median))} ");
 					sb.Append(CultureInfo.InvariantCulture, $"<line x1=\"{Program.F2(X(i))}\" y1=\"{Program.F2(Y(v.Min))}\" x2=\"{Program.F2(X(i))}\" y2=\"{Program.F2(Y(v.Max))}\" stroke=\"{color}\" stroke-width=\"1\"/>\n");
 				}
 
-				if (segs.Length == 0)
+				if (pathData.Length == 0)
 					continue;
 
-				sb.Append(CultureInfo.InvariantCulture, $"<path d=\"{segs.ToString().TrimEnd()}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.5\"/>\n");
+				sb.Append(CultureInfo.InvariantCulture, $"<path d=\"{pathData.ToString().TrimEnd()}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"1.5\"/>\n");
 
 				for (var i = 0; i < sets.Count; i++)
 					if (points[p][i] is { } v)
@@ -270,14 +264,58 @@ namespace ChartTool
 			if (v <= 0)
 				return 1;
 
-			var padded = v * 1.08;
-			var mag    = Math.Pow(10, Math.Floor(Math.Log10(padded)));
+			var padded    = v * 1.08;
+			var magnitude = Math.Pow(10, Math.Floor(Math.Log10(padded)));
 
 			foreach (var m in new[] { 1.0, 2.0, 2.5, 5.0, 10.0 })
-				if (m * mag >= padded)
-					return m * mag;
+				if (m * magnitude >= padded)
+					return m * magnitude;
 
-			return 10 * mag;
+			return 10 * magnitude;
+		}
+
+		/// <summary>Orders versions numerically; a prerelease sorts before its release, its identifiers are compared one by one.</summary>
+		sealed class VersionComparer : IComparer<string>
+		{
+			public static readonly VersionComparer Instance = new();
+
+			public int Compare(string? x, string? y)
+			{
+				var (coreX, preX) = Split(x ?? "");
+				var (coreY, preY) = Split(y ?? "");
+
+				for (var i = 0; i < Math.Max(coreX.Length, coreY.Length); i++)
+				{
+					var order = (i < coreX.Length ? coreX[i] : 0).CompareTo(i < coreY.Length ? coreY[i] : 0);
+
+					if (order != 0)
+						return order;
+				}
+
+				if (preX.Length == 0 || preY.Length == 0)
+					return preX.Length == preY.Length ? 0 : preX.Length == 0 ? 1 : -1;
+
+				for (var i = 0; i < Math.Min(preX.Length, preY.Length); i++)
+				{
+					var numericX = long.TryParse(preX[i], NumberStyles.None, CultureInfo.InvariantCulture, out var numberX);
+					var numericY = long.TryParse(preY[i], NumberStyles.None, CultureInfo.InvariantCulture, out var numberY);
+					var order    = numericX && numericY ? numberX.CompareTo(numberY) : numericX != numericY ? (numericX ? -1 : 1) : string.CompareOrdinal(preX[i], preY[i]);
+
+					if (order != 0)
+						return order;
+				}
+
+				return preX.Length.CompareTo(preY.Length);
+			}
+
+			static (int[] Core, string[] Prerelease) Split(string version)
+			{
+				var dash       = version.IndexOf('-', StringComparison.Ordinal);
+				var core       = dash >= 0 ? version[..dash] : version;
+				var prerelease = dash >= 0 ? version[(dash + 1)..].Split('.') : Array.Empty<string>();
+
+				return (core.Split('.').Select(p => int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0).ToArray(), prerelease);
+			}
 		}
 	}
 }

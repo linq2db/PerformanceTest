@@ -25,6 +25,9 @@ namespace ChartTool
 
 		public List<string> Groups = new();
 
+		/// <summary>Samples ignored because their time or repeat count is not positive.</summary>
+		public int DiscardedSamples;
+
 		public static ResultSet? Load(string db, string? platform, out string error)
 		{
 			error = "";
@@ -74,6 +77,13 @@ namespace ChartTool
 
 			foreach (var s in samples)
 			{
+				// A zero time or repeat count cannot be a ratio's denominator: such a sample is unusable, not a measurement.
+				if (s.Seconds <= 0 || s.Method.Repeat <= 0)
+				{
+					set.DiscardedSamples++;
+					continue;
+				}
+
 				var key = (groupOf[s.RunId], s.Method, s.Provider);
 
 				if (!set.Times.TryGetValue(key, out var list))
@@ -81,6 +91,12 @@ namespace ChartTool
 
 				// One sample per method and provider in a run; if there were several, the last one wins.
 				list[s.RunId] = s.Seconds / s.Method.Repeat;
+			}
+
+			if (set.Times.Count == 0)
+			{
+				error = $"No usable measurements in {db}" + (set.DiscardedSamples > 0 ? $" ({set.DiscardedSamples} sample(s) with a zero time or repeat count were ignored)." : ".");
+				return null;
 			}
 
 			set.Groups = selected.Select(r => r.Name).Distinct().OrderBy(n => n, StringComparer.Ordinal).ToList();

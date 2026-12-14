@@ -34,12 +34,24 @@ namespace ChartTool
 			{
 				var a = args[i];
 
-				if (a == "--platform" && i + 1 < args.Length)
-					platform = args[++i];
-				else if (a == "--out" && i + 1 < args.Length)
-					outFile = args[++i];
-				else if (a == "--min-change" && i + 1 < args.Length && double.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out minChange))
+				if (a is "--platform" or "--out" or "--min-change")
 				{
+					if (!Arguments.TryTakeValue(args, ref i, out var value))
+					{
+						Console.Error.WriteLine($"Option {a} needs a value.");
+						Console.Error.WriteLine(Usage);
+						return 2;
+					}
+
+					if (a == "--platform")
+						platform = value;
+					else if (a == "--out")
+						outFile = value;
+					else if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out minChange) || !double.IsFinite(minChange) || minChange < 0)
+					{
+						Console.Error.WriteLine("--min-change must be a finite number of percent, zero or more.");
+						return 2;
+					}
 				}
 				else if (a == "--changes-only")
 					changesOnly = true;
@@ -59,23 +71,23 @@ namespace ChartTool
 				return 2;
 			}
 
-			var a0 = ResultSet.Load(files[0], platform, out var error);
+			var resultsA = ResultSet.Load(files[0], platform, out var error);
 
-			if (a0 == null)
+			if (resultsA == null)
 			{
 				Console.Error.WriteLine(error);
 				return 1;
 			}
 
-			var b0 = ResultSet.Load(files[1], platform, out error);
+			var resultsB = ResultSet.Load(files[1], platform, out error);
 
-			if (b0 == null)
+			if (resultsB == null)
 			{
 				Console.Error.WriteLine(error);
 				return 1;
 			}
 
-			var text = Report(a0, b0, minChange / 100, changesOnly);
+			var text = Report(resultsA, resultsB, minChange / 100, changesOnly);
 
 			if (outFile != null)
 				File.WriteAllText(outFile, text, new UTF8Encoding(false));
@@ -151,6 +163,9 @@ namespace ChartTool
 			sb.Append(CultureInfo.InvariantCulture, $"- A: `{System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(a.Path)))}/{System.IO.Path.GetFileName(a.Path)}`, linq2db {a.Version}, {a.Platform}, {a.Date.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}, {ProcessRuns(a)} process run(s)\n");
 			sb.Append(CultureInfo.InvariantCulture, $"- B: `{System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(b.Path)))}/{System.IO.Path.GetFileName(b.Path)}`, linq2db {b.Version}, {b.Platform}, {b.Date.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}, {ProcessRuns(b)} process run(s)\n");
 
+			if (a.DiscardedSamples > 0 || b.DiscardedSamples > 0)
+				sb.Append(CultureInfo.InvariantCulture, $"- Samples ignored because their time or repeat count is zero: A {a.DiscardedSamples}, B {b.DiscardedSamples}\n");
+
 			var differing = a.Info.Keys.Union(b.Info.Keys).OrderBy(k => k, StringComparer.Ordinal)
 				.Where(k => a.Info.GetValueOrDefault(k) != b.Info.GetValueOrDefault(k))
 				.ToList();
@@ -204,7 +219,7 @@ namespace ChartTool
 
 				foreach (var m in methodOrder)
 				{
-					foreach (var r in groupRows.Where(r => r.Method == m).OrderBy(r => ProviderIndex(r.Provider)).ThenBy(r => r.Provider, StringComparer.Ordinal))
+					foreach (var r in groupRows.Where(r => r.Method == m).OrderBy(r => { var index = Array.FindIndex(Program.Providers, x => x.Name == r.Provider); return index < 0 ? int.MaxValue : index; }).ThenBy(r => r.Provider, StringComparer.Ordinal))
 					{
 						var band    = r.Band is { } w ? "±" + ResultSet.Percent(w) : "n/a";
 						var verdict = r.Verdict switch
@@ -248,14 +263,7 @@ namespace ChartTool
 
 		static int ProcessRuns(ResultSet set)
 		{
-			return set.Times.Values.Max(v => v.Count);
-		}
-
-		static int ProviderIndex(string provider)
-		{
-			var i = Array.FindIndex(Program.Providers, x => x.Name == provider);
-
-			return i < 0 ? int.MaxValue : i;
+			return set.Times.Values.Count == 0 ? 0 : set.Times.Values.Max(v => v.Count);
 		}
 	}
 }
