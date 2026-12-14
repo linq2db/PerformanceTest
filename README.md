@@ -90,6 +90,25 @@ The tool takes the platform of the newest run (or `--platform "NET 10.0"`), pool
 identical environment and library versions, and writes one SVG per group. The output depends only on the
 data, so the same database gives byte-identical files.
 
+### Comparing result files
+
+```
+dotnet run --project ChartTool -c Release -- compare A/Result.sqlite B/Result.sqlite [--min-change 5] [--changes-only] [--out report.md]
+dotnet run --project ChartTool -c Release -- trend trend-charts Old/Result.sqlite New/Result.sqlite ... [--providers L2DB]
+```
+
+`compare` matches tests of two files by group, method and provider and prints a markdown table with the median
+time of one call on each side, the ratio B/A, the noise band and a verdict. The band comes from the repeated
+process runs of each side (half of their range relative to the median, both sides combined); a test is labelled
+faster or slower only when its change exceeds the larger of `--min-change` percent and twice the band. Where a
+side has fewer than two process runs there is no band and no label, and the report says so. The environment
+differences of the two files (library versions, linq2db settings) are listed first, so a comparison of unlike
+configurations is visible as such.
+
+`trend` writes one SVG per group, with one panel per test, the linq2db version of each file on the x axis and
+one line per provider (those whose name starts with `--providers`, default `L2DB`). The y value is the time
+relative to the "AdoNet" baseline of the same process run, so a change of the machine between runs cancels out.
+
 ## Method
 
 - **Same work for everyone.** Every library runs the same query and reads every row it returns.

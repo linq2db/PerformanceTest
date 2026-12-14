@@ -12,6 +12,7 @@ namespace ChartTool
 	/// <summary>
 	/// Turns a harness <c>Result.sqlite</c> into one SVG chart per test group.
 	/// Usage: ChartTool &lt;Result.sqlite&gt; &lt;output directory&gt; [--platform "NET 10.0"].
+	/// Other commands: <c>compare</c> and <c>trend</c> (see <see cref="CompareCommand"/> and <see cref="TrendCommand"/>).
 	/// If a file <c>note.txt</c> lies beside the database, its text is printed under the chart title
 	/// (used to mark provisional charts).
 	/// The output depends only on the data and the arguments, so the same input gives identical files.
@@ -22,6 +23,12 @@ namespace ChartTool
 
 		static int Main(string[] args)
 		{
+			if (args.Length > 0 && args[0] == "compare")
+				return CompareCommand.Run(args[1..]);
+
+			if (args.Length > 0 && args[0] == "trend")
+				return TrendCommand.Run(args[1..]);
+
 			string? db = null, outDir = null, platform = null;
 
 			for (var i = 0; i < args.Length; i++)
@@ -106,7 +113,7 @@ namespace ChartTool
 			return count > 0 ? 0 : 1;
 		}
 
-		sealed class Run
+		internal sealed class Run
 		{
 			public int Id;
 			public string Platform = "";
@@ -116,9 +123,9 @@ namespace ChartTool
 		}
 
 		// One method of one group, identified like the harness does: name, repeat count and take count.
-		sealed record MethodKey(string Name, int Repeat, int? Take);
+		internal sealed record MethodKey(string Name, int Repeat, int? Take);
 
-		sealed class Sample
+		internal sealed class Sample
 		{
 			public int RunId;
 			public MethodKey Method = null!;
@@ -126,7 +133,7 @@ namespace ChartTool
 			public double Seconds;
 		}
 
-		static List<Run> ReadRuns(string db)
+		internal static List<Run> ReadRuns(string db)
 		{
 			var result = new List<Run>();
 
@@ -169,7 +176,7 @@ namespace ChartTool
 			return result;
 		}
 
-		static List<Sample> ReadSamples(string db, HashSet<int> runIds)
+		internal static List<Sample> ReadSamples(string db, HashSet<int> runIds)
 		{
 			var result = new List<Sample>();
 
@@ -207,7 +214,7 @@ namespace ChartTool
 			return result;
 		}
 
-		static string Describe(SortedDictionary<string, string> info)
+		internal static string Describe(SortedDictionary<string, string> info)
 		{
 			return string.Join("\n", info.Select(p => p.Key + "=" + p.Value));
 		}
@@ -217,17 +224,17 @@ namespace ChartTool
 
 		const int    PanelWidth  = 540;
 		const int    Gap         = 20;
-		const int    Margin      = 20;
+		internal const int    Margin      = 20;
 		const int    LabelWidth  = 125;
 		const int    BarArea     = 240;
 		const int    RowHeight   = 16;
 		const int    BarHeight   = 11;
 		const int    PanelHead   = 26;
 		const int    PanelGap    = 18;
-		const string Font        = "font-family=\"Segoe UI, Helvetica, Arial, sans-serif\"";
+		internal const string Font        = "font-family=\"Segoe UI, Helvetica, Arial, sans-serif\"";
 
 		// Display order and colour of known providers: baselines grey, micro-ORMs teal, linq2db blue, EF Core orange.
-		static readonly (string Name, string Color)[] Providers =
+		internal static readonly (string Name, string Color)[] Providers =
 		{
 			("AdoNet",               "#6b7280"),
 			("AdoNet Param",         "#9ca3af"),
@@ -243,7 +250,7 @@ namespace ChartTool
 			("EF Core Compiled",     "#fb923c"),
 		};
 
-		const string OtherColor = "#a855f7";
+		internal const string OtherColor = "#a855f7";
 
 		static string BuildGroup(string groupName, List<Run> runs, List<Sample> all, SortedDictionary<string, string> info, string? note)
 		{
@@ -352,7 +359,7 @@ namespace ChartTool
 			}
 		}
 
-		static string Title(MethodKey m)
+		internal static string Title(MethodKey m)
 		{
 			var calls = m.Repeat.ToString("N0", CultureInfo.InvariantCulture);
 			var take  = m.Take is { } t ? $", take {t.ToString("N0", CultureInfo.InvariantCulture)}" : "";
@@ -377,14 +384,14 @@ namespace ChartTool
 			};
 		}
 
-		static string ColorOf(string provider)
+		internal static string ColorOf(string provider)
 		{
 			var i = Array.FindIndex(Providers, x => x.Name == provider);
 
 			return i < 0 ? OtherColor : Providers[i].Color;
 		}
 
-		static double Median(List<double> values)
+		internal static double Median(List<double> values)
 		{
 			var s = values.OrderBy(v => v).ToList();
 			var n = s.Count;
@@ -392,7 +399,7 @@ namespace ChartTool
 			return n % 2 == 1 ? s[n / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
 		}
 
-		static string FormatTime(double seconds)
+		internal static string FormatTime(double seconds)
 		{
 			// Round to three significant digits first so that the unit is chosen from the printed value
 			// (999.6 us is "1.00 ms", not "1000 us").
@@ -427,12 +434,12 @@ namespace ChartTool
 			return v.ToString("0.00", CultureInfo.InvariantCulture);
 		}
 
-		static string F2(double v)
+		internal static string F2(double v)
 		{
 			return v.ToString("0.##", CultureInfo.InvariantCulture);
 		}
 
-		static string Slug(string name)
+		internal static string Slug(string name)
 		{
 			var sb = new StringBuilder();
 
@@ -444,7 +451,7 @@ namespace ChartTool
 			return slug.Length > 0 ? slug : "group";
 		}
 
-		static string Esc(string s)
+		internal static string Esc(string s)
 		{
 			return s.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal).Replace("\"", "&quot;", StringComparison.Ordinal);
 		}
