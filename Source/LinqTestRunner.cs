@@ -99,12 +99,7 @@ namespace Tests
 
 			DataConnection.DefaultConfiguration = "Test";
 
-			var basePath = Path.GetDirectoryName(typeof(LinqTestRunner).Assembly.Location);
-
-			while (!Directory.Exists(Path.Combine(basePath, "Result")))
-				basePath = Path.GetDirectoryName(basePath);
-
-			var resultPath = Path.Combine(basePath, "Result");
+			var resultPath = FindResultDirectory(Path.GetDirectoryName(typeof(LinqTestRunner).Assembly.Location)!);
 
 			try
 			{
@@ -486,7 +481,8 @@ return;
 		}
 
 		/// <summary>
-		/// Reads the arguments: <c>--group &lt;name&gt;</c> (run only that test group), <c>perform</c>
+		/// Reads the arguments: <c>--group &lt;name&gt;</c> (run only that test group), <c>--result &lt;folder&gt;</c> (where <c>Result.sqlite</c> and the tables go),
+		/// <c>perform</c>
 		/// (the profiling plan) and the connection string: <c>--connection &lt;value&gt;</c> or
 		/// <c>--connection=&lt;value&gt;</c>, then the PERFTEST_CONNECTION_STRING environment variable,
 		/// then the default. Option names are case-insensitive. Any other argument is an error;
@@ -511,12 +507,16 @@ return;
 					GroupFilter = args[++i];
 				else if (arg.StartsWith("--group=", StringComparison.OrdinalIgnoreCase))
 					GroupFilter = arg.Substring("--group=".Length);
+				else if (string.Equals(arg, "--result", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+					ResultDirectory = args[++i];
+				else if (arg.StartsWith("--result=", StringComparison.OrdinalIgnoreCase))
+					ResultDirectory = arg.Substring("--result=".Length);
 				else if (string.Equals(arg, "perform", StringComparison.OrdinalIgnoreCase))
 					perform = true;
 				else
 				{
 					Console.Error.WriteLine($"Unknown or incomplete argument #{i + 1} (not shown: it may hold a password).");
-					Console.Error.WriteLine("Usage: ConsoleRunner [--connection <connection string>] [--group <group name>] [perform]");
+					Console.Error.WriteLine("Usage: ConsoleRunner [--connection <connection string>] [--group <group name>] [--result <folder>] [perform]");
 					return false;
 				}
 			}
@@ -544,7 +544,7 @@ return;
 
 		static void RecordEnvironment()
 		{
-			RunEnvironment.AddVersion("linq2db",                  typeof(DataConnection));
+			RunEnvironment.Items["linq2db"]            = Linq2dbVersionCheck.Reported;
 			RunEnvironment.Items["linq2db origin"]            = Linq2dbVersionCheck.Expected == "source" ? "source" : "NuGet package";
 			RunEnvironment.AddVersion("Microsoft.Data.SqlClient", typeof(SqlConnection));
 			RunEnvironment.AddVersion("EF Core",                  typeof(Microsoft.EntityFrameworkCore.DbContext));

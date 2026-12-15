@@ -60,6 +60,27 @@ one (or is a package in a `source` build). The runner then checks, before any da
 `linq2db version check: ...` and otherwise exits with code 3. `TestRunInfo` records the assembly's
 informational version as "linq2db" and "package" or "source" as "linq2db origin".
 
+### Several versions in one run
+
+`tools/RunVersions.sh` builds the runner for each version and runs them in turns against one server (net10.0 only):
+
+```
+tools/RunVersions.sh --connection "<connection string>" --out <folder> --rounds 5 [--group "Single Column"] [--cpus 0-7] 5.4.1.9 6.0.0 6.5.1 6.6.0 source
+```
+
+A round runs one process per version; the order alternates between rounds (forward, then reversed). The results of
+a version go to `<folder>/<version>/Result.sqlite`, every round into the same file (the processes share their
+environment record, so `compare` takes the noise band from them); logs are in `<folder>/logs`. `source` uses the
+checkout in `LINQ2DB_SOURCE_DIR`. `--dry-run` prints the commands only. The runner's own `--result <folder>` option
+sets where `Result.sqlite` and the tables go.
+
+Versions that build: 5.4.1.9 (the oldest supported), 6.0.0 to 6.6.0 and `source`. The harness code differs between 5.x
+and 6.x in two places, switched by the `LINQ2DB_V5` symbol that the build defines for 5.x: the extension helpers
+live in `LinqToDB.Extensions` (6.x: `LinqToDB.Internal.Extensions`), and the raw-SQL async tests read rows with
+`QueryForEachAsync` because 5.x has no `QueryToAsyncEnumerable` (both read row by row, but compare 5.x and 6.x on
+these tests with that in mind). The 5.4.1.9 package stamps its assembly 5.0.0.0, so the version check accepts it
+by major version when the dependency manifest names the package, and the results record `5.4.1.9+<build id>`.
+
 ## Results
 
 **Provisional: measured through docker-proxy, to be replaced by the clean run.** The charts below come

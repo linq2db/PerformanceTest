@@ -30,6 +30,13 @@ namespace Tests
 		}
 
 		/// <summary>
+		/// The linq2db version to record with the results. It is the assembly's informational version, except for a
+		/// package whose assembly reports another number than its package version (the 5.4.1.9 package carries
+		/// 5.0.0.0): then "&lt;package version&gt;+&lt;the assembly's build id&gt;", so that the results name the package.
+		/// </summary>
+		public static string Reported { get; private set; } = "";
+
+		/// <summary>
 		/// Prints the check result and returns false when the loaded linq2db differs from the expected one.
 		/// </summary>
 		public static bool Run()
@@ -47,24 +54,39 @@ namespace Tests
 			if (expected == "source")
 			{
 				Console.WriteLine($"linq2db version check: source build, assembly {actual}");
+				Reported = actual;
+
 				return true;
 			}
 
 			// The informational version of a package build is "<version>+<commit>" and drops the prerelease label of a
 			// nightly ("6.7.0-dev.26497" is "6.7.0+<commit>"): compare the numeric part here and the exact package
 			// version against the dependency manifest below.
-			var number = NumericPart(actual);
+			var number  = NumericPart(actual);
+			var exact   = string.Equals(number, NumericPart(expected!), StringComparison.OrdinalIgnoreCase);
 
-			if (!string.Equals(number, NumericPart(expected!), StringComparison.OrdinalIgnoreCase))
+			// Some packages stamp their assemblies with another number (5.4.1.9 carries 5.0.0.0). That is accepted when
+			// the major version agrees and the dependency manifest below names the package exactly (.NET only).
+			var sameMajor = number.Split('.')[0] == NumericPart(expected!).Split('.')[0];
+
+			if (!exact && !sameMajor)
 			{
 				Console.Error.WriteLine($"linq2db version check failed: built for linq2db {expected}, but the loaded assembly is {actual} ({assembly.Location}).");
 				return false;
 			}
 
+			Reported = exact ? actual : expected + "+" + (actual.Contains('+') ? actual.Substring(actual.IndexOf('+') + 1) : actual);
+
 			// The runner's own dependency manifest records the package the build restored ("linq2db/<version>").
 			// .NET Framework builds have no manifest and rely on the assembly check alone.
 			var entry    = Assembly.GetEntryAssembly()?.Location;
 			var manifest = string.IsNullOrEmpty(entry) ? null : Path.ChangeExtension(entry, ".deps.json");
+
+			if (!exact && (manifest == null || !File.Exists(manifest)))
+			{
+				Console.Error.WriteLine($"linq2db version check failed: built for linq2db {expected}, but the loaded assembly is {actual} ({assembly.Location}) and there is no dependency manifest to confirm the package.");
+				return false;
+			}
 
 			if (manifest != null && File.Exists(manifest))
 			{

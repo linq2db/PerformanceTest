@@ -1,4 +1,10 @@
 ﻿<Project>
+	<!-- linq2db 5.x keeps the extension helpers the harness uses in LinqToDB.Extensions; 6.x moved them to LinqToDB.Internal.*.
+	     The harness code switches on LINQ2DB_V5. -->
+	<PropertyGroup Condition="$(LinqToDBVersion.StartsWith('5.')) Or $(LinqToDBVersion.StartsWith('4.'))">
+		<DefineConstants>$(DefineConstants);LINQ2DB_V5</DefineConstants>
+	</PropertyGroup>
+
 	<Target Name="CheckLinq2dbSource" BeforeTargets="CollectPackageReferences;ResolveProjectReferences" Condition="'$(LinqToDBVersion)' == 'source'">
 		<Error Condition="!Exists('$(Linq2dbSourceRoot)Source/LinqToDB/LinqToDB.csproj')"
 		       Text="LinqToDBVersion=source needs a linq2db checkout: $(Linq2dbSourceRoot)Source/LinqToDB/LinqToDB.csproj does not exist. Set -p:LinqToDBSourceDir=&lt;checkout&gt;." />

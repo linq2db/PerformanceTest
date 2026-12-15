@@ -3,7 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 
+#if LINQ2DB_V5
+using LinqToDB.Extensions;
+#else
 using LinqToDB.Internal.Extensions;
+#endif
 using LinqToDB.Mapping;
 using LinqToDB.Reflection;
 

@@ -40,6 +40,32 @@ namespace TestRunner
 		public static string? GroupFilter { get; set; }
 
 		/// <summary>
+		/// The folder that holds <c>Result.sqlite</c> and the <c>&lt;platform&gt;.&lt;group&gt;.txt</c> tables. Null: the
+		/// <c>Result</c> folder found above the runner's binaries.
+		/// </summary>
+		public static string? ResultDirectory { get; set; }
+
+		/// <summary>
+		/// The folder the results go to: <see cref="ResultDirectory"/>, or the <c>Result</c> folder above <paramref name="assemblyFolder"/>.
+		/// </summary>
+		public static string FindResultDirectory(string assemblyFolder)
+		{
+			if (!string.IsNullOrEmpty(ResultDirectory))
+			{
+				Directory.CreateDirectory(ResultDirectory);
+
+				return ResultDirectory!;
+			}
+
+			var basePath = assemblyFolder;
+
+			while (!Directory.Exists(Path.Combine(basePath, "Result")))
+				basePath = Path.GetDirectoryName(basePath)!;
+
+			return Path.Combine(basePath, "Result");
+		}
+
+		/// <summary>
 		/// When set, <see cref="RunTests{T}(string,string,IEnumerable{T},Action{T},Test{T}[])"/> only records
 		/// the group name in <see cref="KnownGroups"/> and runs nothing.
 		/// </summary>
@@ -246,12 +272,7 @@ namespace TestRunner
 			Console.WriteLine(testName);
 			Console.WriteLine(results);
 
-			var basePath = Path.GetDirectoryName(typeof(TestRunner).Assembly.Location)!;
-
-			while (!Directory.Exists(Path.Combine(basePath!, "Result")))
-				basePath = Path.GetDirectoryName(basePath);
-
-			var filePath = Path.Combine(basePath, "Result", $"{platform}.{testName}.txt");
+			var filePath = Path.Combine(FindResultDirectory(Path.GetDirectoryName(typeof(TestRunner).Assembly.Location)!), $"{platform}.{testName}.txt");
 
 			File.WriteAllText(filePath, results);
 

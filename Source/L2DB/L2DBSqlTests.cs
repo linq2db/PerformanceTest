@@ -121,7 +121,12 @@ namespace Tests.L2DB
 
 			for (var i = 0; i < repeatCount; i++)
 				await using (var db = new L2DBContext(TrackChanges))
+#if LINQ2DB_V5
+					// linq2db 5.x has no async stream for raw SQL; this reads the rows one by one as well.
+					await db.SetCommand(sql).QueryForEachAsync<NarrowLong>(_ => {});
+#else
 					await foreach (var _ in db.QueryToAsyncEnumerable<NarrowLong>(sql)) {}
+#endif
 
 			watch.Stop();
 
@@ -151,7 +156,12 @@ namespace Tests.L2DB
 
 			for (var i = 0; i < repeatCount; i++)
 				await using (var db = new L2DBContext(TrackChanges))
+#if LINQ2DB_V5
+					// linq2db 5.x has no async stream for raw SQL; this reads the rows one by one as well.
+					await db.SetCommand(sql).QueryForEachAsync<WideLong>(_ => {});
+#else
 					await foreach (var _ in db.QueryToAsyncEnumerable<WideLong>(sql)) {}
+#endif
 
 			watch.Stop();
 
