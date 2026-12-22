@@ -482,6 +482,7 @@ return;
 
 		/// <summary>
 		/// Reads the arguments: <c>--group &lt;name&gt;</c> (run only that test group), <c>--result &lt;folder&gt;</c> (where <c>Result.sqlite</c> and the tables go),
+		/// <c>--repetitions &lt;n&gt;</c> (timed samples per test and provider, default 15), <c>--warmup &lt;n&gt;</c> (untimed batches first, default 2),
 		/// <c>perform</c>
 		/// (the profiling plan) and the connection string: <c>--connection &lt;value&gt;</c> or
 		/// <c>--connection=&lt;value&gt;</c>, then the PERFTEST_CONNECTION_STRING environment variable,
@@ -511,12 +512,26 @@ return;
 					ResultDirectory = args[++i];
 				else if (arg.StartsWith("--result=", StringComparison.OrdinalIgnoreCase))
 					ResultDirectory = arg.Substring("--result=".Length);
+				else if (string.Equals(arg, "--repetitions", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+				{
+					if (!TryReadCount(args[++i], 1, out var value))
+						return false;
+
+					Repetitions = value;
+				}
+				else if (string.Equals(arg, "--warmup", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+				{
+					if (!TryReadCount(args[++i], 0, out var value))
+						return false;
+
+					WarmupRuns = value;
+				}
 				else if (string.Equals(arg, "perform", StringComparison.OrdinalIgnoreCase))
 					perform = true;
 				else
 				{
 					Console.Error.WriteLine($"Unknown or incomplete argument #{i + 1} (not shown: it may hold a password).");
-					Console.Error.WriteLine("Usage: ConsoleRunner [--connection <connection string>] [--group <group name>] [--result <folder>] [perform]");
+					Console.Error.WriteLine("Usage: ConsoleRunner [--connection <connection string>] [--group <group name>] [--result <folder>] [--repetitions <n>] [--warmup <n>] [perform]");
 					return false;
 				}
 			}
@@ -542,6 +557,16 @@ return;
 			return true;
 		}
 
+		static bool TryReadCount(string text, int minimum, out int value)
+		{
+			if (int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out value) && value >= minimum)
+				return true;
+
+			Console.Error.WriteLine($"--repetitions and --warmup take a whole number (repetitions at least 1, warmup at least 0); got '{text}'.");
+
+			return false;
+		}
+
 		static void RecordEnvironment()
 		{
 			RunEnvironment.Items["linq2db"]            = Linq2dbVersionCheck.Reported;
@@ -557,7 +582,9 @@ return;
 #endif
 
 			RunEnvironment.Items["linq2db settings"] = L2DB.L2DBContext.SettingsDescription;
-			RunEnvironment.Items["Warmup"]           = $"full repeat x take, until {WarmupTime.TotalSeconds:0.###} s, at most {WarmupMaxRuns} runs";
+			RunEnvironment.Items["Warmup"]           = $"at least {Math.Max(1, WarmupRuns)} batch(es), then until {WarmupTime.TotalSeconds:0.###} s, at most {Math.Max(WarmupRuns, WarmupMaxRuns)} batches";
+			RunEnvironment.Items["Repetitions"]      = $"{Repetitions} timed samples per test and provider, each a batch of max(1, repeat / {Repetitions}) calls; stored time = median sample scaled to the full repeat";
+			RunEnvironment.Items["Provider order"]   = ProviderOrder;
 
 			try
 			{

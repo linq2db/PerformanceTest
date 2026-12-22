@@ -23,16 +23,31 @@ namespace TestRunner
 		const string DatabaseVersion = "1";
 
 		/// <summary>
-		/// Warmup runs the timed method with the full repeat and take counts until it has run for
-		/// at least this long, so tiered JIT has promoted the hot paths (it needs 30 calls and a
-		/// 100 ms quiet period) and caches, pools and dynamic PGO have settled before the timed run.
+		/// Timed repetitions of every test and provider in one process. The test's repeat count is split into
+		/// batches of <c>max(1, Repeat / Repetitions)</c> calls; each batch is one timed sample, and the stored time is
+		/// the median sample scaled back to the full repeat count, so it keeps the meaning of the single stopwatch
+		/// earlier versions stored. A test with fewer calls than repetitions runs one call per sample, so it does more
+		/// work than before.
+		/// </summary>
+		public static int Repetitions { get; set; } = 15;
+
+		/// <summary>
+		/// Untimed batches each provider runs before its first timed sample (at least this many; see <see cref="WarmupTime"/>).
+		/// </summary>
+		public static int WarmupRuns { get; set; } = 2;
+
+		/// <summary>
+		/// After <see cref="WarmupRuns"/>, warmup goes on with the same batch until it has run for at least this long,
+		/// so tiered JIT has promoted the hot paths (it needs 30 calls and a 100 ms quiet period) and caches, pools and
+		/// dynamic PGO have settled before the timed samples.
 		/// </summary>
 		public static TimeSpan WarmupTime { get; set; } = TimeSpan.FromSeconds(1);
 
 		/// <summary>
-		/// Upper bound on warmup runs for methods whose full run is short.
+		/// Upper bound on warmup batches for methods whose batch is short (30 batches: twice the full repeat count at
+		/// the default 15 repetitions).
 		/// </summary>
-		public static int WarmupMaxRuns { get; set; } = 10;
+		public static int WarmupMaxRuns { get; set; } = 30;
 
 		/// <summary>
 		/// When set, only the test group with this name runs.
@@ -76,7 +91,22 @@ namespace TestRunner
 		/// </summary>
 		public static List<string> KnownGroups { get; } = new List<string>();
 
-		static readonly Random _random = new Random();
+		/// <summary>
+		/// How providers take turns inside a process; recorded with every run.
+		/// </summary>
+		public const string ProviderOrder = "declaration order; samples interleaved across providers, the first provider rotated by one per repetition";
+
+		sealed class Measurement<T>
+		{
+			public Measurement(T provider)
+			{
+				Provider = provider;
+			}
+
+			public T            Provider { get; }
+			public List<long>   Samples  { get; } = new List<long>();
+			public TimeSpan     Time     { get; set; }
+		}
 
 		public static void RunTests<T>(string platform, string testName, IEnumerable<T> testProviders, Test<T>[] testMethods)
 			where T : class, ITests
@@ -98,13 +128,8 @@ namespace TestRunner
 
 			Console.WriteLine($"Testing {testName}...");
 
-			var testProviders =
-			(
-				from p in providers
-				orderby _random.Next()
-				select p
-			)
-			.ToArray();
+			// A fixed order: a random one (as before) changed between processes and added to their spread.
+			var testProviders = providers.ToArray();
 
 			var tests = testMethods.Select(m =>
 			{
@@ -114,44 +139,93 @@ namespace TestRunner
 					Console.Write($"/ {m.Take} ");
 
 				var func  = m.Func;
-				var watch = testProviders.Select(p =>
+				var batch = Math.Max(1, m.Repeat / Math.Max(1, Repetitions));
+				var take  = m.Take ?? -1;
+
+				// Warmup of every provider first; a provider whose test returns false does not support it and is left out.
+				var measured = new List<Measurement<T>>();
+
+				foreach (var p in testProviders)
 				{
 					p.SetUp();
 					action(p);
 
-					// Warmup: the same work as the timed run, repeated until WarmupTime has passed.
-					var warmup = Stopwatch.StartNew();
+					var warmup    = Stopwatch.StartNew();
+					var supported = true;
 
-					for (var run = 0; run < WarmupMaxRuns && (run == 0 || warmup.Elapsed < WarmupTime); run++)
+					for (var run = 0; run < Math.Max(WarmupRuns, WarmupMaxRuns) && (run < Math.Max(1, WarmupRuns) || warmup.Elapsed < WarmupTime); run++)
 					{
-						if (func(p)(new Stopwatch(), m.Repeat, m.Take ?? -1) == false)
+						if (func(p)(new Stopwatch(), batch, take) == false)
 						{
-							Console.Write(' ');
-							return null;
+							supported = false;
+							break;
 						}
 					}
 
-					GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-					GC.Collect();
-					GC.WaitForPendingFinalizers();
-					GC.Collect();
+					if (supported)
+						measured.Add(new Measurement<T>(p));
+					else
+					{
+						Console.Write(' ');
+						p.TearDown();
+					}
+				}
 
-					// Test
-					var stopwatch = new Stopwatch();
-					if (func(p)(stopwatch, m.Repeat, m.Take ?? -1) == false)
-						return null;
-					// Stopwatch.ElapsedTicks counts Stopwatch.Frequency ticks, which is 10 MHz on Windows
-					// but 1 GHz on Linux; Elapsed is a TimeSpan everywhere.
-					var time = stopwatch.Elapsed;
+				// Timed samples, interleaved: repetition r runs every provider once, starting with provider r, so a slow
+				// phase of the machine hits all providers alike and no provider always runs first after another one.
+				var failed = new HashSet<Measurement<T>>();
+
+				for (var r = 0; r < Math.Max(1, Repetitions); r++)
+				{
+					for (var k = 0; k < measured.Count; k++)
+					{
+						var item = measured[(r + k) % measured.Count];
+
+						if (failed.Contains(item))
+							continue;
+
+						GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+						GC.Collect();
+						GC.WaitForPendingFinalizers();
+						GC.Collect();
+
+						var stopwatch = new Stopwatch();
+
+						if (func(item.Provider)(stopwatch, batch, take) == false)
+						{
+							failed.Add(item);
+							continue;
+						}
+
+						// Stopwatch.ElapsedTicks counts Stopwatch.Frequency ticks, which is 10 MHz on Windows
+						// but 1 GHz on Linux; Elapsed is a TimeSpan everywhere.
+						item.Samples.Add(stopwatch.Elapsed.Ticks);
+					}
 
 					Console.Write('.');
+				}
 
-					p.TearDown();
+				foreach (var item in measured)
+				{
+					item.Provider.TearDown();
 
-					return new { time, stopwatch, p, m.Repeat };
-				}).ToArray();
+					var sorted = item.Samples.OrderBy(t => t).ToList();
+					var n      = sorted.Count;
+
+					if (n > 0)
+					{
+						var median = n % 2 == 1 ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0;
+
+						item.Time = TimeSpan.FromTicks((long)Math.Round(median * m.Repeat / batch));
+					}
+				}
 
 				Console.WriteLine();
+
+				var watch = measured
+					.Where(item => !failed.Contains(item) && item.Samples.Count > 0)
+					.Select(item => new { time = item.Time, p = item.Provider, item.Samples, Batch = batch })
+					.ToArray();
 
 				return new { Test = m.Name, m.Repeat, m.Take, Stopwatch = watch, };
 			})
@@ -186,15 +260,25 @@ namespace TestRunner
 							.Value(t => t.CreatedOn, () => Sql.CurrentTimestamp)
 						.InsertWithInt32Identity();
 
-					foreach (var watch in test.Stopwatch.Where(w => w != null))
+					foreach (var watch in test.Stopwatch)
 					{
-						db.GetTable<TestStopwatch>()
+						var sid = db.GetTable<TestStopwatch>()
 								.Value(t => t.TestMethodID, mid)
-								.Value(t => t.Time,         watch!.time)
+								.Value(t => t.Time,         watch.time)
 								.Value(t => t.Ticks,        watch.time.Ticks)
 								.Value(t => t.Provider,     watch.p.Name)
 								.Value(t => t.CreatedOn,    () => Sql.CurrentTimestamp)
-							.Insert();
+							.InsertWithInt32Identity();
+
+						for (var i = 0; i < watch.Samples.Count; i++)
+						{
+							db.GetTable<TestSample>()
+									.Value(t => t.TestStopwatchID, sid)
+									.Value(t => t.Sample,          i)
+									.Value(t => t.Repeat,          watch.Batch)
+									.Value(t => t.Ticks,           watch.Samples[i])
+								.Insert();
+						}
 					}
 				}
 
@@ -255,7 +339,6 @@ namespace TestRunner
 
 				foreach (var w in
 					from w in t.Stopwatch
-					where w != null
 					orderby w.time.Ticks
 					select w)
 				{
@@ -374,16 +457,17 @@ namespace TestRunner
 						$"'{filePath}' is not a results database of version {DatabaseVersion}. " +
 						"Move it away; a new one is created on the next run.");
 
-				// Added after DB Version 1; created in place to keep existing results.
+				// Added after DB Version 1 (TestRunInfo, then TestSample); created in place to keep existing results.
 				// A failure stops the run; the file is never deleted to recover from it.
 				try
 				{
 					db.CreateTable<TestRunInfo>(tableOptions: TableOptions.CreateIfNotExists);
+					db.CreateTable<TestSample> (tableOptions: TableOptions.CreateIfNotExists);
 				}
 				catch (Exception ex)
 				{
 					throw new InvalidOperationException(
-						$"Cannot add the TestRunInfo table to the results database '{filePath}': {ex.Message} " +
+						$"Cannot add the TestRunInfo or TestSample table to the results database '{filePath}': {ex.Message} " +
 						"The file was left in place; make it writable or move it away.", ex);
 				}
 
@@ -399,6 +483,7 @@ namespace TestRunner
 				db.CreateTable<TestMethod>();
 				db.CreateTable<TestStopwatch>();
 				db.CreateTable<TestRunInfo>();
+				db.CreateTable<TestSample>();
 				//db.CreateTable<TestResult>();
 			}
 

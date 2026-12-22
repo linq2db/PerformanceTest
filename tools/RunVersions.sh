@@ -2,7 +2,7 @@
 # Builds the ConsoleRunner for several linq2db versions and runs them in turns against one database server.
 #
 #   tools/RunVersions.sh --connection "<connection string>" --out <folder> [--rounds N] [--group "<group>"]
-#                        [--cpus <list>] [--skip-build] [--dry-run] [--aa <version>] <version>...
+#                        [--cpus <list>] [--repetitions N] [--warmup N] [--skip-build] [--dry-run] [--aa <version>] <version>...
 #
 # A version is a NuGet version (5.4.1.9, 6.6.0, a nightly) or "source" (a linq2db checkout, LINQ2DB_SOURCE_DIR).
 # Every round runs one process per version; the order alternates between rounds (forward, then reversed), so slow
@@ -16,6 +16,9 @@
 # to bin/<version>-copy, nothing is rebuilt), to measure the noise of the setup; it can stand alone or join other versions.
 # A failed process is logged and skipped; the remaining versions and rounds still run, and the exit status is 1 at the end.
 # CPUS pins the runner (taskset -c), for example 0-7; builds stay unpinned.
+# --repetitions and --warmup go to every runner process (timed samples per test and provider, untimed batches before).
+#   ChartTool compare <out>/6.6.0/Result.sqlite <out>/source/Result.sqlite --aa <out>/6.6.0/Result.sqlite <out>/6.6.0-copy/Result.sqlite
+# takes the noise band from the A/A pair of the same session.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,10 +32,12 @@ dry_run=0
 connection="${PERFTEST_CONNECTION_STRING:-}"
 versions=()
 aa=""
+repetitions=""
+warmup=""
 failures=()
 
 usage() {
-    sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -43,6 +48,8 @@ while [ $# -gt 0 ]; do
         --rounds)     rounds="${2:?}";     shift 2 ;;
         --group)      group="${2:?}";      shift 2 ;;
         --cpus)       cpus="${2:?}";       shift 2 ;;
+        --repetitions) repetitions="${2:?}"; shift 2 ;;
+        --warmup)     warmup="${2:?}";     shift 2 ;;
         --skip-build) skip_build=1;        shift ;;
         --dry-run)    dry_run=1;           shift ;;
         --aa)         aa="${2:?}";         shift 2 ;;
@@ -123,6 +130,8 @@ for round in $(seq 1 "$rounds"); do
         dll="$root/ConsoleRunner/bin/$v/Release/$framework/ConsoleRunner.dll"
         cmd=(dotnet "$dll" --result "$out/$v")
         [ -n "$group" ] && cmd+=(--group "$group")
+        [ -n "$repetitions" ] && cmd+=(--repetitions "$repetitions")
+        [ -n "$warmup" ] && cmd+=(--warmup "$warmup")
         [ -n "$cpus" ] && cmd=(taskset -c "$cpus" "${cmd[@]}")
 
         echo "Round $round/$rounds: linq2db $v"
