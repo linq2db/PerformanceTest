@@ -127,7 +127,8 @@ over the process runs on each side, the ratio B/A, the noise band and a verdict.
   the drift itself. `--raw` compares the plain times of one call instead.
 - **Band.** With `--aa <A> <A-copy>` (an A/A pair of the same session, as `tools/RunVersions.sh --aa` writes it)
   the band of a test is the change the same test shows between the two copies, at least the 90th percentile of the
-  group's A/A changes (one pair is a single draw per test). The floor is an empirical choice, not a confidence
+  group's A/A changes (one pair is a single draw per test; normalised tests and the raw "AdoNet" row have separate
+  floors). The floor is an empirical choice, not a confidence
   interval: one floor serves the whole group, quiet and noisy tests alike, so the test is conservative. The pair
   should have as many process runs per side as A and B; `compare` warns when it does not. Without `--aa`, the band
   comes from the repeated process runs of each side (half of their range relative to the median, both sides

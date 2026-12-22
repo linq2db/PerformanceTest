@@ -154,11 +154,12 @@ namespace ChartTool
 		}
 
 		/// <summary>
-		/// Change B/A − 1 of every test of an A/A pair, on the same scale (normalised or raw) as the comparison.
+		/// Change B/A − 1 of every test of an A/A pair, on the same scale (normalised or raw) as the comparison, and whether
+		/// it is normalised.
 		/// </summary>
-		static Dictionary<(string Group, Program.MethodKey Method, string Provider), double> AAChanges(ResultSet first, ResultSet second, bool normalize)
+		static Dictionary<(string Group, Program.MethodKey Method, string Provider), (double Change, bool Normalized)> AAChanges(ResultSet first, ResultSet second, bool normalize)
 		{
-			var result = new Dictionary<(string Group, Program.MethodKey Method, string Provider), double>();
+			var result = new Dictionary<(string Group, Program.MethodKey Method, string Provider), (double Change, bool Normalized)>();
 
 			foreach (var key in first.Times.Keys)
 			{
@@ -166,7 +167,7 @@ namespace ChartTool
 				var y = Values(second, key, normalize);
 
 				if (x is { } vx && y is { } vy && vx.Normalized == vy.Normalized)
-					result[key] = Program.Median(vy.Values) / Program.Median(vx.Values) - 1;
+					result[key] = (Program.Median(vy.Values) / Program.Median(vx.Values) - 1, vx.Normalized);
 			}
 
 			return result;
@@ -180,14 +181,13 @@ namespace ChartTool
 
 			var aaChanges = aa is { } pair ? AAChanges(pair.First, pair.Second, normalize) : null;
 
-			// The floor of an A/A band: the 90th percentile of the A/A changes over the group's tests (normalised: without
-			// the raw baseline), linearly interpolated.
+			// The floor of an A/A band: the 90th percentile of the A/A changes over the group's tests, linearly interpolated;
+			// normalised and raw tests (the baseline itself) apart, as the raw ones carry the drift the others do not.
 			var aaFloor = aaChanges?
-				.Where(c => !normalize || c.Key.Provider != Baseline)
-				.GroupBy(c => c.Key.Group)
+				.GroupBy(c => (c.Key.Group, c.Value.Normalized))
 				.ToDictionary(g => g.Key, g =>
 				{
-					var sorted   = g.Select(c => Math.Abs(c.Value)).OrderBy(v => v).ToList();
+					var sorted   = g.Select(c => Math.Abs(c.Value.Change)).OrderBy(v => v).ToList();
 					var position = 0.9 * (sorted.Count - 1);
 					var lower    = (int)Math.Floor(position);
 					var upper    = (int)Math.Ceiling(position);
@@ -224,7 +224,7 @@ namespace ChartTool
 				if (aaChanges != null)
 				{
 					if (aaChanges.TryGetValue(key, out var aaChange))
-						band = Math.Max(Math.Abs(aaChange), aaFloor!.GetValueOrDefault(key.Group));
+						band = Math.Max(Math.Abs(aaChange.Change), aaFloor!.GetValueOrDefault((key.Group, aaChange.Normalized)));
 				}
 				else if (listA.Count >= 2 && listB.Count >= 2)
 				{
@@ -280,8 +280,8 @@ namespace ChartTool
 			if (formats.Count > 1)
 				sb.Append(CultureInfo.InvariantCulture, $"\n**Warning: the files were measured with different methods (measurement formats {string.Join(", ", formats)}).** Their absolute times are not comparable; ratios to \"AdoNet\" are closer, but not the same either.\n");
 
-			if (aa is { } counts && Math.Min(ProcessRuns(counts.First), ProcessRuns(counts.Second)) != Math.Min(ProcessRuns(a), ProcessRuns(b)))
-				sb.Append(CultureInfo.InvariantCulture, $"\n**Warning: the A/A pair has {ProcessRuns(counts.First)} + {ProcessRuns(counts.Second)} process run(s), A and B have {ProcessRuns(a)} + {ProcessRuns(b)}.** The band assumes the same number on each side: a pair with more runs than A and B gives too narrow a band.\n");
+			if (aa is { } counts && new[] { ProcessRuns(counts.First), ProcessRuns(counts.Second), ProcessRuns(b) }.Any(n => n != ProcessRuns(a)))
+				sb.Append(CultureInfo.InvariantCulture, $"\n**Warning: the A/A pair has {ProcessRuns(counts.First)} + {ProcessRuns(counts.Second)} process run(s), A and B have {ProcessRuns(a)} + {ProcessRuns(b)}.** The band assumes the same number on every side: a pair with more runs than A and B gives too narrow a band, one with fewer too wide a band.\n");
 
 			sb.Append('\n');
 
@@ -427,7 +427,7 @@ namespace ChartTool
 		/// <summary>
 		/// The group index of <paramref name="group"/>: null when the group has no linq2db test on both sides.
 		/// </summary>
-		static GroupIndex? Index(string group, List<Row> rows, Dictionary<(string Group, Program.MethodKey Method, string Provider), double>? aaChanges, double minChange)
+		static GroupIndex? Index(string group, List<Row> rows, Dictionary<(string Group, Program.MethodKey Method, string Provider), (double Change, bool Normalized)>? aaChanges, double minChange)
 		{
 			var tests = rows.Where(r => r.Group == group && r.Provider.StartsWith(IndexPrefix, StringComparison.Ordinal)).ToList();
 
@@ -445,13 +445,13 @@ namespace ChartTool
 			// the standard error is taken over the tests' mean log ratios, not over single rows.
 			var aaMethods = aaTests
 				.GroupBy(r => r.Method)
-				.Select(g => g.Average(r => Math.Log(1 + aaChanges[(r.Group, r.Method, r.Provider)])))
+				.Select(g => g.Average(r => Math.Log(1 + aaChanges[(r.Group, r.Method, r.Provider)].Change)))
 				.ToList();
 
 			if (aaMethods.Count < 2)
 				return new GroupIndex(index, tests.Count, null, null, Verdict.NoBand);
 
-			var aaIndex = Math.Exp(aaTests.Average(r => Math.Log(1 + aaChanges[(r.Group, r.Method, r.Provider)])));
+			var aaIndex = Math.Exp(aaTests.Average(r => Math.Log(1 + aaChanges[(r.Group, r.Method, r.Provider)].Change)));
 			var mean    = aaMethods.Average();
 			var sd      = Math.Sqrt(aaMethods.Sum(x => (x - mean) * (x - mean)) / (aaMethods.Count - 1));
 			var band    = Math.Max(Math.Abs(aaIndex - 1), Math.Exp(sd / Math.Sqrt(aaMethods.Count)) - 1);
