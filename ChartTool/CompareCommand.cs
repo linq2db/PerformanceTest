@@ -20,9 +20,9 @@ namespace ChartTool
 	/// </para>
 	/// <para>
 	/// Noise band. With <c>--aa</c>, the band of a test is the change the same test shows between two copies of one
-	/// build measured in the same session (an A/A pair), and never less than the median of those changes over the
-	/// group's tests (one A/A pair is a single draw; the floor keeps a test that happened to agree by chance from
-	/// getting a near-zero threshold). Without <c>--aa</c>, the band of a side is half of the range of its process runs
+	/// build measured in the same session (an A/A pair), and never less than the 90th percentile of those changes over
+	/// the group's tests (one A/A pair is a single draw per test; with the median as the floor, a second independent
+	/// A/A pair still had about one test in eight labelled). Without <c>--aa</c>, the band of a side is half of the range of its process runs
 	/// relative to their median, both sides combined (square root of the sum of squares); with fewer than two process
 	/// runs on a side there is no band and no label. A test is labelled faster or slower only when its change exceeds
 	/// the larger of <c>--min-change</c> percent and twice the band.
@@ -200,11 +200,20 @@ namespace ChartTool
 
 			var aaChanges = aa is { } pair ? AAChanges(pair.First, pair.Second, normalize) : null;
 
-			// The floor of an A/A band: the median A/A change over the group's tests (normalised: without the raw baseline).
+			// The floor of an A/A band: the 90th percentile of the A/A changes over the group's tests (normalised: without
+			// the raw baseline), linearly interpolated.
 			var aaFloor = aaChanges?
 				.Where(c => !normalize || c.Key.Provider != Baseline)
 				.GroupBy(c => c.Key.Group)
-				.ToDictionary(g => g.Key, g => Program.Median(g.Select(c => Math.Abs(c.Value)).ToList()));
+				.ToDictionary(g => g.Key, g =>
+				{
+					var sorted   = g.Select(c => Math.Abs(c.Value)).OrderBy(v => v).ToList();
+					var position = 0.9 * (sorted.Count - 1);
+					var lower    = (int)Math.Floor(position);
+					var upper    = (int)Math.Ceiling(position);
+
+					return sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower);
+				});
 
 			foreach (var key in a.Times.Keys)
 			{
@@ -290,7 +299,7 @@ namespace ChartTool
 				sb.Append("Raw: A and B are the median time of one call over the process runs. Ratio is B/A (below 1 is faster). ");
 
 			if (aa != null)
-				sb.Append(CultureInfo.InvariantCulture, $"Band is the change of the same test in the A/A pair, at least the group's median A/A change; a test is labelled only when its change exceeds max({ResultSet.Percent(minChange)}, 2 x band).\n");
+				sb.Append(CultureInfo.InvariantCulture, $"Band is the change of the same test in the A/A pair, at least the 90th percentile of the group's A/A changes; a test is labelled only when its change exceeds max({ResultSet.Percent(minChange)}, 2 x band).\n");
 			else
 				sb.Append(CultureInfo.InvariantCulture, $"Band is the combined spread of the process runs of both sides (half of the range relative to the median); a test is labelled only when its change exceeds max({ResultSet.Percent(minChange)}, 2 x band). Pass --aa with an A/A pair of the same session for a steadier band.\n");
 

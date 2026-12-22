@@ -126,8 +126,8 @@ over the process runs on each side, the ratio B/A, the noise band and a verdict.
   shows these ratios and, next to B/A, the raw ratio of the plain times. The "AdoNet" row stays raw and shows
   the drift itself. `--raw` compares the plain times of one call instead.
 - **Band.** With `--aa <A> <A-copy>` (an A/A pair of the same session, as `tools/RunVersions.sh --aa` writes it)
-  the band of a test is the change the same test shows between the two copies, at least the median A/A change of
-  the group. Without it, the band comes from the repeated process runs of each side (half of their range relative
+  the band of a test is the change the same test shows between the two copies, at least the 90th percentile of the
+  group's A/A changes (one pair is a single draw per test). Without it, the band comes from the repeated process runs of each side (half of their range relative
   to the median, both sides combined); a side with fewer than two process runs gives no band and no label. A test
   is labelled faster or slower only when its change exceeds the larger of `--min-change` percent and twice the band.
 - **Group index.** The geometric mean of B/A over the group's linq2db tests (providers `L2DB*`). Its band, with
