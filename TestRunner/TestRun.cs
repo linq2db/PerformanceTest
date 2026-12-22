@@ -24,30 +24,33 @@ namespace TestRunner
 
 		/// <summary>
 		/// Timed repetitions of every test and provider in one process. The test's repeat count is split into
-		/// batches of <c>max(1, Repeat / Repetitions)</c> calls; each batch is one timed sample, and the stored time is
-		/// the median sample scaled back to the full repeat count, so it keeps the meaning of the single stopwatch
-		/// earlier versions stored. A test with fewer calls than repetitions runs one call per sample, so it does more
-		/// work than before.
+		/// batches of <c>max(1, Repeat / Repetitions)</c> calls; each batch is one timed sample. Before each sample the
+		/// same method runs with zero calls, which times what it does around its loop (creating and disposing a context or
+		/// connection that the calls share). The stored time is (median sample − median zero-call time) × Repeat / batch
+		/// + median zero-call time: the work of the full repeat count plus one such fixed cost, as one timed run of the
+		/// full repeat count had it. A test with fewer calls than repetitions runs one call per sample, so it does more
+		/// work than before. At least 1.
 		/// </summary>
 		public static int Repetitions { get; set; } = 15;
 
 		/// <summary>
-		/// Untimed batches each provider runs before its first timed sample (at least this many; see <see cref="WarmupTime"/>).
+		/// Untimed batches each provider runs before its first timed sample, at least this many and then until
+		/// <see cref="WarmupTime"/> has passed. Zero: no warmup at all.
 		/// </summary>
 		public static int WarmupRuns { get; set; } = 2;
 
 		/// <summary>
 		/// After <see cref="WarmupRuns"/>, warmup goes on with the same batch until it has run for at least this long,
 		/// so tiered JIT has promoted the hot paths (it needs 30 calls and a 100 ms quiet period) and caches, pools and
-		/// dynamic PGO have settled before the timed samples.
+		/// dynamic PGO have settled before the timed samples. There is no count limit.
 		/// </summary>
 		public static TimeSpan WarmupTime { get; set; } = TimeSpan.FromSeconds(1);
 
 		/// <summary>
-		/// Upper bound on warmup batches for methods whose batch is short (30 batches: twice the full repeat count at
-		/// the default 15 repetitions).
+		/// Marks how the stored times were measured; recorded with every run as "Measurement format". Runs without the
+		/// item (format 1) timed one full repeat per provider and process, so their absolute times differ from these.
 		/// </summary>
-		public static int WarmupMaxRuns { get; set; } = 30;
+		public const string MeasurementFormat = "2";
 
 		/// <summary>
 		/// When set, only the test group with this name runs.
@@ -94,7 +97,7 @@ namespace TestRunner
 		/// <summary>
 		/// How providers take turns inside a process; recorded with every run.
 		/// </summary>
-		public const string ProviderOrder = "declaration order; samples interleaved across providers, the first provider rotated by one per repetition";
+		public const string ProviderOrder = "declaration order; samples interleaved across providers: repetition r starts at provider r / 2, forward on even r, backward on odd r";
 
 		sealed class Measurement<T>
 		{
@@ -103,9 +106,10 @@ namespace TestRunner
 				Provider = provider;
 			}
 
-			public T            Provider { get; }
-			public List<long>   Samples  { get; } = new List<long>();
-			public TimeSpan     Time     { get; set; }
+			public T          Provider  { get; }
+			public List<long> Samples   { get; } = new List<long>();
+			public List<long> ZeroCalls { get; } = new List<long>();
+			public TimeSpan   Time      { get; set; }
 		}
 
 		public static void RunTests<T>(string platform, string testName, IEnumerable<T> testProviders, Test<T>[] testMethods)
@@ -138,9 +142,10 @@ namespace TestRunner
 				if (m.Take > 0)
 					Console.Write($"/ {m.Take} ");
 
-				var func  = m.Func;
-				var batch = Math.Max(1, m.Repeat / Math.Max(1, Repetitions));
-				var take  = m.Take ?? -1;
+				var func        = m.Func;
+				var repetitions = Math.Max(1, Repetitions);
+				var batch       = Math.Max(1, m.Repeat / repetitions);
+				var take        = m.Take ?? -1;
 
 				// Warmup of every provider first; a provider whose test returns false does not support it and is left out.
 				var measured = new List<Measurement<T>>();
@@ -153,7 +158,7 @@ namespace TestRunner
 					var warmup    = Stopwatch.StartNew();
 					var supported = true;
 
-					for (var run = 0; run < Math.Max(WarmupRuns, WarmupMaxRuns) && (run < Math.Max(1, WarmupRuns) || warmup.Elapsed < WarmupTime); run++)
+					for (var run = 0; WarmupRuns > 0 && (run < WarmupRuns || warmup.Elapsed < WarmupTime); run++)
 					{
 						if (func(p)(new Stopwatch(), batch, take) == false)
 						{
@@ -171,15 +176,17 @@ namespace TestRunner
 					}
 				}
 
-				// Timed samples, interleaved: repetition r runs every provider once, starting with provider r, so a slow
-				// phase of the machine hits all providers alike and no provider always runs first after another one.
+				// Timed samples, interleaved: repetition r runs every provider once, so a slow phase of the machine hits all
+				// providers alike. It starts at provider r / 2 and goes forward on even and backward on odd repetitions, so
+				// each provider follows both of its neighbours and starts some repetitions.
 				var failed = new HashSet<Measurement<T>>();
 
-				for (var r = 0; r < Math.Max(1, Repetitions); r++)
+				for (var r = 0; r < repetitions; r++)
 				{
 					for (var k = 0; k < measured.Count; k++)
 					{
-						var item = measured[(r + k) % measured.Count];
+						var offset = r % 2 == 0 ? k : measured.Count - 1 - k;
+						var item   = measured[(r / 2 + offset) % measured.Count];
 
 						if (failed.Contains(item))
 							continue;
@@ -189,17 +196,21 @@ namespace TestRunner
 						GC.WaitForPendingFinalizers();
 						GC.Collect();
 
+						// Stopwatch.ElapsedTicks counts Stopwatch.Frequency ticks, which is 10 MHz on Windows
+						// but 1 GHz on Linux; Elapsed is a TimeSpan everywhere.
+						var zeroCalls = new Stopwatch();
 						var stopwatch = new Stopwatch();
 
-						if (func(item.Provider)(stopwatch, batch, take) == false)
+						if (func(item.Provider)(zeroCalls, 0, take) == false || func(item.Provider)(stopwatch, batch, take) == false)
 						{
+							// A provider that fails in a timed run is left out of this test.
+							Console.Write('x');
 							failed.Add(item);
 							continue;
 						}
 
-						// Stopwatch.ElapsedTicks counts Stopwatch.Frequency ticks, which is 10 MHz on Windows
-						// but 1 GHz on Linux; Elapsed is a TimeSpan everywhere.
-						item.Samples.Add(stopwatch.Elapsed.Ticks);
+						item.ZeroCalls.Add(zeroCalls.Elapsed.Ticks);
+						item.Samples.  Add(stopwatch.Elapsed.Ticks);
 					}
 
 					Console.Write('.');
@@ -209,14 +220,16 @@ namespace TestRunner
 				{
 					item.Provider.TearDown();
 
-					var sorted = item.Samples.OrderBy(t => t).ToList();
-					var n      = sorted.Count;
-
-					if (n > 0)
+					if (item.Samples.Count > 0)
 					{
-						var median = n % 2 == 1 ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0;
+						var sample    = Median(item.Samples);
+						var fixedCost = Median(item.ZeroCalls);
+						var work      = sample - fixedCost;
 
-						item.Time = TimeSpan.FromTicks((long)Math.Round(median * m.Repeat / batch));
+						// The zero-call time can exceed a short sample by noise; then the sample is scaled as it is.
+						var ticks = work > 0 ? work * m.Repeat / batch + fixedCost : sample * m.Repeat / batch;
+
+						item.Time = TimeSpan.FromTicks((long)Math.Round(ticks));
 					}
 				}
 
@@ -224,7 +237,7 @@ namespace TestRunner
 
 				var watch = measured
 					.Where(item => !failed.Contains(item) && item.Samples.Count > 0)
-					.Select(item => new { time = item.Time, p = item.Provider, item.Samples, Batch = batch })
+					.Select(item => new { time = item.Time, p = item.Provider, item.Samples, item.ZeroCalls, Batch = batch })
 					.ToArray();
 
 				return new { Test = m.Name, m.Repeat, m.Take, Stopwatch = watch, };
@@ -275,8 +288,15 @@ namespace TestRunner
 							db.GetTable<TestSample>()
 									.Value(t => t.TestStopwatchID, sid)
 									.Value(t => t.Sample,          i)
-									.Value(t => t.Repeat,          watch.Batch)
+									.Value(t => t.BatchSize,       watch.Batch)
 									.Value(t => t.Ticks,           watch.Samples[i])
+								.Insert();
+
+							db.GetTable<TestSample>()
+									.Value(t => t.TestStopwatchID, sid)
+									.Value(t => t.Sample,          i)
+									.Value(t => t.BatchSize,       0)
+									.Value(t => t.Ticks,           watch.ZeroCalls[i])
 								.Insert();
 						}
 					}
@@ -361,6 +381,14 @@ namespace TestRunner
 
 			Console.WriteLine(filePath);
 			Console.WriteLine();
+		}
+
+		static double Median(List<long> values)
+		{
+			var sorted = values.OrderBy(t => t).ToList();
+			var n      = sorted.Count;
+
+			return n % 2 == 1 ? sorted[n / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0;
 		}
 
 		public static Test<T> CreateTest<T>(Expression<Func<T,Func<Stopwatch,int,bool>>> func, int repeat)

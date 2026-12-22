@@ -10,29 +10,9 @@ namespace ChartTool
 	/// <summary>
 	/// <c>ChartTool compare &lt;A.sqlite&gt; &lt;B.sqlite&gt; [--aa &lt;A.sqlite&gt; &lt;A-copy.sqlite&gt;] [--raw] [--platform "NET 10.0"] [--min-change 5] [--changes-only] [--out file.md]</c>.
 	/// Matches tests of two result files by group, method and provider and reports the ratio B/A of the median of
-	/// the process runs.
-	/// <para>
-	/// Normalisation (default; <c>--raw</c> turns it off): every provider's time in a process run is divided by the
-	/// <c>AdoNet</c> time of the same process, group and test, so a drift of the machine or the server between
-	/// processes cancels out. Tests without an <c>AdoNet</c> baseline in a process stay raw and are marked so. The
-	/// <c>AdoNet</c> row itself is always raw: it shows the drift that the normalisation removes. The raw ratio is
-	/// shown next to the normalised one.
-	/// </para>
-	/// <para>
-	/// Noise band. With <c>--aa</c>, the band of a test is the change the same test shows between two copies of one
-	/// build measured in the same session (an A/A pair), and never less than the 90th percentile of those changes over
-	/// the group's tests (one A/A pair is a single draw per test; with the median as the floor, a second independent
-	/// A/A pair still had about one test in eight labelled). Without <c>--aa</c>, the band of a side is half of the range of its process runs
-	/// relative to their median, both sides combined (square root of the sum of squares); with fewer than two process
-	/// runs on a side there is no band and no label. A test is labelled faster or slower only when its change exceeds
-	/// the larger of <c>--min-change</c> percent and twice the band.
-	/// </para>
-	/// <para>
-	/// Group index: the geometric mean of the ratios B/A of the group's linq2db tests (providers whose name starts
-	/// with <c>L2DB</c>). Its band, given only with <c>--aa</c>, is the larger of the A/A pair's own index change and
-	/// the standard error of the A/A log ratios (per test method the mean over its linq2db providers, then the standard
-	/// deviation of those means over the square root of their number); the label follows the same rule as a test.
-	/// </para>
+	/// the process runs, normalised to the <c>AdoNet</c> time of the same process and test unless <c>--raw</c>, with a
+	/// noise band (from an A/A pair with <c>--aa</c>, otherwise from the spread of the process runs) and a group index.
+	/// The README section "Comparing result files" describes the rules.
 	/// </summary>
 	static class CompareCommand
 	{
@@ -290,6 +270,18 @@ namespace ChartTool
 					sb.Append(CultureInfo.InvariantCulture, $"- {k}: A = {a.Info.GetValueOrDefault(k) ?? "(none)"}; B = {b.Info.GetValueOrDefault(k) ?? "(none)"}\n");
 				}
 			}
+
+			// Runs without the item are format 1: one timed run of the full repeat count per provider and process.
+			var formats = new[] { a, b }.Concat(aa is { } f ? new[] { f.First, f.Second } : Array.Empty<ResultSet>())
+				.Select(set => set.Info.GetValueOrDefault("Measurement format") ?? "1")
+				.Distinct()
+				.ToList();
+
+			if (formats.Count > 1)
+				sb.Append(CultureInfo.InvariantCulture, $"\n**Warning: the files were measured with different methods (measurement formats {string.Join(", ", formats)}).** Their absolute times are not comparable; ratios to \"AdoNet\" are closer, but not the same either.\n");
+
+			if (aa is { } counts && Math.Min(ProcessRuns(counts.First), ProcessRuns(counts.Second)) != Math.Min(ProcessRuns(a), ProcessRuns(b)))
+				sb.Append(CultureInfo.InvariantCulture, $"\n**Warning: the A/A pair has {ProcessRuns(counts.First)} + {ProcessRuns(counts.Second)} process run(s), A and B have {ProcessRuns(a)} + {ProcessRuns(b)}.** The band assumes the same number on each side: a pair with more runs than A and B gives too narrow a band.\n");
 
 			sb.Append('\n');
 

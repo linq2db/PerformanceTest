@@ -269,9 +269,11 @@ namespace PerformanceTest.Views.MainWindow
 
 				Application.Current.Dispatcher.Invoke(() => Status = "Loading...");
 
-				// Result databases written before run info was recorded do not have the table yet.
+				// Result databases written before run info or samples were recorded do not have the tables yet.
 				await db.CreateTableAsync<TestRunInfo>(tableOptions: TableOptions.CreateIfNotExists);
+				await db.CreateTableAsync<TestSample> (tableOptions: TableOptions.CreateIfNotExists);
 
+				await db.TestSamples.    TruncateAsync();
 				await db.TestStopwatches.TruncateAsync();
 				await db.TestMethods.    TruncateAsync();
 				await db.TestRunInfos.   TruncateAsync();

@@ -482,7 +482,7 @@ return;
 
 		/// <summary>
 		/// Reads the arguments: <c>--group &lt;name&gt;</c> (run only that test group), <c>--result &lt;folder&gt;</c> (where <c>Result.sqlite</c> and the tables go),
-		/// <c>--repetitions &lt;n&gt;</c> (timed samples per test and provider, default 15), <c>--warmup &lt;n&gt;</c> (untimed batches first, default 2),
+		/// <c>--repetitions &lt;n&gt;</c> (timed samples per test and provider, default 15), <c>--warmup &lt;n&gt;</c> (untimed batches first, then until one second has passed; default 2, 0 for none),
 		/// <c>perform</c>
 		/// (the profiling plan) and the connection string: <c>--connection &lt;value&gt;</c> or
 		/// <c>--connection=&lt;value&gt;</c>, then the PERFTEST_CONNECTION_STRING environment variable,
@@ -582,9 +582,10 @@ return;
 #endif
 
 			RunEnvironment.Items["linq2db settings"] = L2DB.L2DBContext.SettingsDescription;
-			RunEnvironment.Items["Warmup"]           = $"at least {Math.Max(1, WarmupRuns)} batch(es), then until {WarmupTime.TotalSeconds:0.###} s, at most {Math.Max(WarmupRuns, WarmupMaxRuns)} batches";
-			RunEnvironment.Items["Repetitions"]      = $"{Repetitions} timed samples per test and provider, each a batch of max(1, repeat / {Repetitions}) calls; stored time = median sample scaled to the full repeat";
-			RunEnvironment.Items["Provider order"]   = ProviderOrder;
+			RunEnvironment.Items["Warmup"]             = WarmupRuns == 0 ? "none" : $"at least {WarmupRuns} batch(es), then until {WarmupTime.TotalSeconds:0.###} s";
+			RunEnvironment.Items["Repetitions"]        = $"{Repetitions} timed samples per test and provider, each a batch of max(1, repeat / {Repetitions}) calls after a zero-call run; stored time = (median sample - median zero-call time) x repeat / batch + median zero-call time";
+			RunEnvironment.Items["Provider order"]     = ProviderOrder;
+			RunEnvironment.Items["Measurement format"] = MeasurementFormat;
 
 			try
 			{

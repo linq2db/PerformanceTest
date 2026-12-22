@@ -127,12 +127,20 @@ over the process runs on each side, the ratio B/A, the noise band and a verdict.
   the drift itself. `--raw` compares the plain times of one call instead.
 - **Band.** With `--aa <A> <A-copy>` (an A/A pair of the same session, as `tools/RunVersions.sh --aa` writes it)
   the band of a test is the change the same test shows between the two copies, at least the 90th percentile of the
-  group's A/A changes (one pair is a single draw per test). Without it, the band comes from the repeated process runs of each side (half of their range relative
-  to the median, both sides combined); a side with fewer than two process runs gives no band and no label. A test
-  is labelled faster or slower only when its change exceeds the larger of `--min-change` percent and twice the band.
-- **Group index.** The geometric mean of B/A over the group's linq2db tests (providers `L2DB*`). Its band, with
-  `--aa` only, is the larger of the A/A pair's own index change and the standard error of the A/A log ratios over
-  the group's test methods; it is labelled by the same rule.
+  group's A/A changes (one pair is a single draw per test). The floor is an empirical choice, not a confidence
+  interval: one floor serves the whole group, quiet and noisy tests alike, so the test is conservative. The pair
+  should have as many process runs per side as A and B; `compare` warns when it does not. Without `--aa`, the band
+  comes from the repeated process runs of each side (half of their range relative to the median, both sides
+  combined); a side with fewer than two process runs gives no band and no label. A test is labelled faster or
+  slower only when its change exceeds the larger of `--min-change` percent and twice the band.
+- **Group index.** The geometric mean of B/A over the group's linq2db tests (every provider whose name starts with
+  `L2DB`). Its band, with `--aa` only, is the larger of the A/A pair's own index change and the standard error of the
+  A/A log ratios over the group's test methods; it is labelled by the same rule. A group has few test methods (Linq
+  Query: 7), so that standard error rests on a handful of values and is itself uncertain by roughly a quarter;
+  read the index band as directional.
+- **Measurement format.** Runs record how they were measured ("Measurement format" in `TestRunInfo`; runs without
+  it are format 1, one timed run per provider and process). `compare` warns when the files differ: their absolute
+  times are not comparable.
 
 The environment
 differences of the two files (library versions, linq2db settings) are listed first, so a comparison of unlike
@@ -188,28 +196,36 @@ relative to the "AdoNet" baseline of the same process run, so a change of the ma
   variants of one library share it: all linq2db providers use one pool, all EF Core providers another.
 - **Samples.** A test's repeat count is split into batches of `max(1, repeat / 15)` calls, and each
   provider runs 15 timed batches per process (`--repetitions <n>` on the runner and on
-  `tools/RunVersions.sh`). The stored time is the median batch scaled back to the full repeat count,
-  so it means what the single timed run of earlier versions meant; every batch is kept too (see
+  `tools/RunVersions.sh`). Right before each batch the same method runs with zero calls; that times
+  what the method does around its calls, such as opening the context or connection that the "Fast" and
+  "Param" single-value tests share between calls. The stored time is (median batch − median zero-call
+  time) × repeat / batch + median zero-call time: the work of the full repeat count plus that fixed cost
+  once, as one timed run of the full repeat count had it. Every batch and zero-call run is kept (see
   "Result data"). A test with fewer calls than repetitions runs one call per batch and so does more
-  work than before (the 1,000,000-row list tests run 15 times instead of once).
+  work than before (the 1,000,000-row list tests run 15 times instead of once). The absolute times are
+  still not those of earlier versions (warmup, order, garbage collection before every batch); the runs
+  say so in "Measurement format".
 - **Warmup.** Before its first timed batch every provider runs the same batch at least twice
-  (`--warmup <n>`) and then until one second has passed (at most 30 batches), so tiered JIT, caches
-  and pools have settled.
+  (`--warmup <n>`; 0 turns warmup off) and then until one second has passed, so tiered JIT, caches and
+  pools have settled. All providers of a test warm up before the first timed batch of any of them, so
+  they are all loaded while each is timed.
 - **Order.** Providers keep their declaration order, and the timed batches are interleaved: repetition
-  *r* runs every provider once, starting with provider *r*. A slow phase of the machine or the server
-  then hits all providers of a test alike, and no provider always follows the same one. (Earlier
-  versions shuffled the providers once per group and process and timed each provider in one block,
-  so the order, and any drift during the block, changed from process to process.) A full garbage
-  collection runs before every timed batch. Time is measured with `Stopwatch.Elapsed`.
+  *r* runs every provider once, starting at provider *r* / 2, forward on even and backward on odd
+  repetitions. A slow phase of the machine or the server then hits all providers of a test alike, each
+  provider follows both of its neighbours, and the first place moves round. (Earlier versions shuffled
+  the providers once per group and process and timed each provider in one block, so the order, and
+  any drift during the block, changed from process to process.) A full garbage collection runs before
+  every timed batch. Time is measured with `Stopwatch.Elapsed`.
 
 ## Result data
 
 `Result/Result.sqlite` holds every measurement (`TestRun` → `TestMethod` → `TestStopwatch`, times as
 `TimeSpan` ticks; one `TestStopwatch` row per test, provider and process, the median sample scaled to
-the full repeat count) and every timed batch behind it (`TestSample`: sample number, calls in the
-batch, ticks). Per run, `TestRunInfo` records runtime, OS, CPU, GC mode, build configuration,
-library versions (linq2db with its commit), linq2db settings, warmup rule, repetitions, provider order
-and SQL Server version. Files written before `TestSample` existed have one timed run per
+the full repeat count as described under "Samples") and every timed run behind it (`TestSample`:
+sample number, calls in the batch, ticks; a batch size of 0 marks the zero-call run before that
+sample). Per run, `TestRunInfo` records runtime, OS, CPU, GC mode, build configuration,
+library versions (linq2db with its commit), linq2db settings, warmup rule, repetitions, provider order,
+measurement format and SQL Server version. Files written before `TestSample` existed have one timed run per
 `TestStopwatch` row and no samples; the tools read both, and the runner adds the table to an existing
 file in place.
 `Result/<platform>.<group>.txt` holds the last run's table.
