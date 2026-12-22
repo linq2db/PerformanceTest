@@ -2,7 +2,7 @@
 # Builds the ConsoleRunner for several linq2db versions and runs them in turns against one database server.
 #
 #   tools/RunVersions.sh --connection "<connection string>" --out <folder> [--rounds N] [--group "<group>"]
-#                        [--cpus <list>] [--skip-build] [--dry-run] <version>...
+#                        [--cpus <list>] [--skip-build] [--dry-run] [--aa <version>] <version>...
 #
 # A version is a NuGet version (5.4.1.9, 6.6.0, a nightly) or "source" (a linq2db checkout, LINQ2DB_SOURCE_DIR).
 # Every round runs one process per version; the order alternates between rounds (forward, then reversed), so slow
@@ -12,6 +12,9 @@
 #   ChartTool compare <out>/5.4.1.9/Result.sqlite <out>/6.6.0/Result.sqlite
 #   ChartTool trend <charts folder> <out>/<version>/Result.sqlite ...
 # The connection string may also come from PERFTEST_CONNECTION_STRING; it is never printed. Logs: <out>/logs.
+# --aa <version> runs one built version twice, under the labels <version> and <version>-copy (bin/<version> is copied
+# to bin/<version>-copy, nothing is rebuilt), to measure the noise of the setup; it can stand alone or join other versions.
+# A failed process is logged and skipped; the remaining versions and rounds still run, and the exit status is 1 at the end.
 # CPUS pins the runner (taskset -c), for example 0-7; builds stay unpinned.
 set -euo pipefail
 
@@ -25,9 +28,11 @@ skip_build=0
 dry_run=0
 connection="${PERFTEST_CONNECTION_STRING:-}"
 versions=()
+aa=""
+failures=()
 
 usage() {
-    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -40,13 +45,19 @@ while [ $# -gt 0 ]; do
         --cpus)       cpus="${2:?}";       shift 2 ;;
         --skip-build) skip_build=1;        shift ;;
         --dry-run)    dry_run=1;           shift ;;
+        --aa)         aa="${2:?}";         shift 2 ;;
         -h|--help)    usage ;;
         -*)           echo "Unknown option $1" >&2; usage ;;
         *)            versions+=("$1");    shift ;;
     esac
 done
 
-[ ${#versions[@]} -gt 0 ] || usage
+[ ${#versions[@]} -gt 0 ] || [ -n "$aa" ] || usage
+
+# The A/A version is built and run as an ordinary version; its copy is added after the build.
+if [ -n "$aa" ]; then
+    case " ${versions[*]-} " in *" $aa "*) ;; *) versions+=("$aa") ;; esac
+fi
 [ -n "$out" ] || usage
 [[ "$rounds" =~ ^[1-9][0-9]*$ ]] || { echo "--rounds must be a positive integer" >&2; exit 2; }
 
@@ -86,6 +97,20 @@ if [ "$skip_build" = 0 ]; then
     for v in "${versions[@]}"; do build "$v"; done
 fi
 
+if [ -n "$aa" ]; then
+    aa_src="$root/ConsoleRunner/bin/$aa"
+    aa_dst="$root/ConsoleRunner/bin/$aa-copy"
+    echo "A/A: copying bin/$aa to bin/$aa-copy"
+
+    if [ "$dry_run" = 0 ]; then
+        [ -d "$aa_src" ] || { echo "Missing $aa_src (run without --skip-build)." >&2; exit 1; }
+        rm -rf "$aa_dst"
+        cp -a "$aa_src" "$aa_dst"
+    fi
+
+    versions+=("$aa-copy")
+fi
+
 for round in $(seq 1 "$rounds"); do
     order=("${versions[@]}")
 
@@ -107,11 +132,24 @@ for round in $(seq 1 "$rounds"); do
             continue
         fi
 
-        [ -f "$dll" ] || { echo "Missing $dll (run without --skip-build)." >&2; exit 1; }
+        if [ ! -f "$dll" ]; then
+            echo "Missing $dll (run without --skip-build)." >&2
+            failures+=("$v round $round: missing $dll")
+            continue
+        fi
 
-        "${cmd[@]}" > "$out/logs/run-$v-round$round.log" 2>&1 \
-            || { tail -20 "$out/logs/run-$v-round$round.log" >&2; echo "Run of linq2db $v (round $round) failed." >&2; exit 1; }
+        if ! "${cmd[@]}" > "$out/logs/run-$v-round$round.log" 2>&1; then
+            tail -20 "$out/logs/run-$v-round$round.log" >&2
+            echo "Run of linq2db $v (round $round) failed; continuing." >&2
+            failures+=("$v round $round: see $out/logs/run-$v-round$round.log")
+        fi
     done
 done
 
 echo "Done. Results: $out/<version>/Result.sqlite"
+
+if [ ${#failures[@]} -gt 0 ]; then
+    echo "${#failures[@]} run(s) failed:" >&2
+    printf '  %s\n' "${failures[@]}" >&2
+    exit 1
+fi

@@ -257,7 +257,7 @@ namespace Tests.L2DB
 						join w in db.WideLongs on n.Field1 equals w.Field1
 						where
 							n.ID >= 0 && n.ID <= nRows &&
-							!new[] { 0, 20, 50, 187635 }.Contains(w.Field1)
+							!Enumerable.Contains(new[] { 0, 20, 50, 187635 }, w.Field1)
 						select new
 						{
 							n.ID,
@@ -270,7 +270,7 @@ namespace Tests.L2DB
 						join w in db.WideLongs on n.Field1 equals w.Field1
 						where
 							n.ID >= 0 && n.ID <= nRows &&
-							!new[] { 0, 240, 500, 18635 }.Contains(w.Field1)
+							!Enumerable.Contains(new[] { 0, 240, 500, 18635 }, w.Field1)
 						select new
 						{
 							n.ID,
